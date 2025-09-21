@@ -1,0 +1,58 @@
+{
+  "BTC/USDT": {
+    "action": "hold",
+    "strength": 0.0,
+    "strategy_signals": {
+      "Trend Following": {
+        "action": "hold",
+        "strength": 0.0,
+        "timeframe_signals": {},
+        "primary_timeframe": null,
+        "confirmation_count": 0
+      },
+      "Mean Reversion": {
+        "action": "hold",
+        "strength": 0.0,
+        "timeframe_signals": {},
+        "primary_timeframe": null,
+        "confirmation_count": 0
+      },
+      "Breakout": {
+        "action": "hold",
+        "strength": 0.0,
+        "timeframe_signals": {},
+        "primary_timeframe": null,
+        "confirmation_count": 0
+      }
+    },
+    "consensus": 0
+  },
+  "ETH/USDT": {
+    "action": "hold",
+    "strength": 0.0,
+    "strategy_signals": {
+      "Trend Following": {
+        "action": "hold",
+        "strength": 0.0,
+        "timeframe_signals": {},
+        "primary_timeframe": null,
+        "confirmation_count": 0
+      },
+      "Mean Reversion": {
+        "action": "hold",
+        "strength": 0.0,
+        "timeframe_signals": {},
+        "primary_timeframe": null,
+        "confirmation_count": 0
+      },
+      "Breakout": {
+        "action": "hold",
+        "strength": 0.0,
+        "timeframe_signals": {},
+        "primary_timeframe": null,
+        "confirmation_count": 0
+      }
+    },
+    "consensus": 0
+  }
+}

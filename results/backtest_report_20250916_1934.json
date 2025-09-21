@@ -1,0 +1,22 @@
+{
+  "Executive Summary": {
+    "Total Return": "0.00%",
+    "Annual Return": "0.00%",
+    "Sharpe Ratio": "0.00",
+    "Max Drawdown": "0.00%",
+    "Win Rate": "0.00%",
+    "Profit Factor": "0.00"
+  },
+  "Trading Statistics": {
+    "Total Trades": 0,
+    "Winning Trades": 0,
+    "Losing Trades": 0,
+    "Alpha vs Benchmark": "0.00%",
+    "Beta": "1.00"
+  },
+  "Risk Metrics": {
+    "Volatility": "0.00%",
+    "Calmar Ratio": "0.00",
+    "Benchmark Return": "0.00%"
+  }
+}

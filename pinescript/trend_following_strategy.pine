@@ -1,0 +1,218 @@
+//@version=5
+strategy("CryptoAuto - Trend Following Strategy", 
+         shorttitle="CA-TrendFollow", 
+         overlay=true, 
+         initial_capital=10000, 
+         default_qty_type=strategy.percent_of_equity, 
+         default_qty_value=10, 
+         commission_type=strategy.commission.percent, 
+         commission_value=0.1,
+         slippage=2)
+
+// ============================================================================
+// STRATEGY PARAMETERS
+// ============================================================================
+
+// Moving Averages
+sma_short = input.int(20, title="SMA Short Period", minval=5, maxval=100, group="Trend Indicators")
+sma_long = input.int(50, title="SMA Long Period", minval=20, maxval=200, group="Trend Indicators")
+sma_filter = input.int(200, title="SMA Filter Period", minval=50, maxval=300, group="Trend Indicators")
+
+// MACD Settings
+macd_fast = input.int(12, title="MACD Fast Length", minval=5, maxval=50, group="MACD")
+macd_slow = input.int(26, title="MACD Slow Length", minval=10, maxval=100, group="MACD")
+macd_signal = input.int(9, title="MACD Signal Length", minval=3, maxval=20, group="MACD")
+
+// RSI Settings
+rsi_length = input.int(14, title="RSI Length", minval=5, maxval=50, group="Momentum")
+rsi_oversold = input.int(30, title="RSI Oversold", minval=20, maxval=40, group="Momentum")
+rsi_overbought = input.int(70, title="RSI Overbought", minval=60, maxval=80, group="Momentum")
+
+// ADX Settings
+adx_length = input.int(14, title="ADX Length", minval=5, maxval=50, group="Trend Strength")
+adx_threshold = input.int(25, title="ADX Threshold", minval=15, maxval=40, group="Trend Strength")
+
+// Risk Management
+stop_loss = input.float(5.0, title="Stop Loss %", minval=1.0, maxval=20.0, group="Risk Management")
+take_profit = input.float(15.0, title="Take Profit %", minval=5.0, maxval=50.0, group="Risk Management")
+use_trailing_stop = input.bool(true, title="Use Trailing Stop", group="Risk Management")
+trailing_stop = input.float(3.0, title="Trailing Stop %", minval=1.0, maxval=10.0, group="Risk Management")
+
+// Strategy Filters
+use_volume_filter = input.bool(true, title="Use Volume Filter", group="Filters")
+volume_ma_length = input.int(20, title="Volume MA Length", minval=5, maxval=50, group="Filters")
+min_volume_ratio = input.float(1.2, title="Min Volume Ratio", minval=1.0, maxval=3.0, group="Filters")
+
+// ============================================================================
+// TECHNICAL INDICATORS
+// ============================================================================
+
+// Moving Averages
+sma_short_val = ta.sma(close, sma_short)
+sma_long_val = ta.sma(close, sma_long)
+sma_filter_val = ta.sma(close, sma_filter)
+
+// MACD
+[macd_line, signal_line, macd_hist] = ta.macd(close, macd_fast, macd_slow, macd_signal)
+
+// RSI
+rsi = ta.rsi(close, rsi_length)
+
+// ADX
+[adx_val, di_plus, di_minus] = ta.dmi(adx_length, adx_length)
+
+// Volume
+volume_ma = ta.sma(volume, volume_ma_length)
+volume_ratio = volume / volume_ma
+
+// ATR for position sizing
+atr = ta.atr(14)
+
+// ============================================================================
+// SIGNAL LOGIC
+// ============================================================================
+
+// Trend Direction
+uptrend = sma_short_val > sma_long_val and close > sma_filter_val
+downtrend = sma_short_val < sma_long_val and close < sma_filter_val
+
+// Golden Cross / Death Cross
+golden_cross = ta.crossover(sma_short_val, sma_long_val)
+death_cross = ta.crossunder(sma_short_val, sma_long_val)
+
+// MACD Signals
+macd_bullish = macd_line > signal_line and macd_line > 0
+macd_bearish = macd_line < signal_line and macd_line < 0
+macd_cross_up = ta.crossover(macd_line, signal_line)
+macd_cross_down = ta.crossunder(macd_line, signal_line)
+
+// RSI Conditions
+rsi_neutral = rsi > rsi_oversold and rsi < rsi_overbought
+rsi_oversold_recovery = rsi > rsi_oversold and rsi[1] <= rsi_oversold
+rsi_overbought_decline = rsi < rsi_overbought and rsi[1] >= rsi_overbought
+
+// ADX Trend Strength
+strong_trend = adx_val > adx_threshold
+
+// Volume Filter
+volume_confirmed = not use_volume_filter or volume_ratio >= min_volume_ratio
+
+// ============================================================================
+// BUY/SELL CONDITIONS
+// ============================================================================
+
+// Buy Conditions
+buy_condition_1 = golden_cross and strong_trend and rsi_neutral and volume_confirmed
+buy_condition_2 = uptrend and macd_cross_up and strong_trend and volume_confirmed
+buy_condition_3 = uptrend and rsi_oversold_recovery and macd_bullish and volume_confirmed
+
+buy_signal = buy_condition_1 or buy_condition_2 or buy_condition_3
+
+// Sell Conditions
+sell_condition_1 = death_cross and strong_trend and volume_confirmed
+sell_condition_2 = downtrend and macd_cross_down and strong_trend and volume_confirmed
+sell_condition_3 = downtrend and rsi_overbought_decline and macd_bearish and volume_confirmed
+
+sell_signal = sell_condition_1 or sell_condition_2 or sell_condition_3
+
+// ============================================================================
+// STRATEGY EXECUTION
+// ============================================================================
+
+// Calculate position size based on ATR
+risk_per_trade = 0.02 // 2% risk per trade
+position_size = (strategy.equity * risk_per_trade) / (atr * stop_loss / 100)
+
+// Entry Orders
+if buy_signal and strategy.position_size == 0
+    strategy.entry("Long", strategy.long, qty=position_size)
+
+if sell_signal and strategy.position_size == 0
+    strategy.entry("Short", strategy.short, qty=position_size)
+
+// Exit Orders
+if strategy.position_size > 0 // Long position
+    strategy.exit("Long Exit", "Long", 
+                  stop=close * (1 - stop_loss/100), 
+                  limit=close * (1 + take_profit/100),
+                  trail_points=use_trailing_stop ? close * trailing_stop/100 : na)
+    
+    // Force exit on strong sell signal
+    if sell_signal
+        strategy.close("Long", comment="Sell Signal")
+
+if strategy.position_size < 0 // Short position
+    strategy.exit("Short Exit", "Short", 
+                  stop=close * (1 + stop_loss/100), 
+                  limit=close * (1 - take_profit/100),
+                  trail_points=use_trailing_stop ? close * trailing_stop/100 : na)
+    
+    // Force exit on strong buy signal
+    if buy_signal
+        strategy.close("Short", comment="Buy Signal")
+
+// ============================================================================
+// VISUALIZATION
+// ============================================================================
+
+// Plot Moving Averages
+plot(sma_short_val, color=color.blue, linewidth=2, title="SMA Short")
+plot(sma_long_val, color=color.red, linewidth=2, title="SMA Long")
+plot(sma_filter_val, color=color.yellow, linewidth=1, title="SMA Filter")
+
+// Plot Buy/Sell Signals
+plotshape(buy_signal, style=shape.triangleup, location=location.belowbar, 
+          color=color.green, size=size.normal, title="Buy Signal")
+plotshape(sell_signal, style=shape.triangledown, location=location.abovebar, 
+          color=color.red, size=size.normal, title="Sell Signal")
+
+// Color bars based on trend
+barcolor(uptrend ? color.new(color.green, 80) : downtrend ? color.new(color.red, 80) : color.new(color.gray, 80))
+
+// ============================================================================
+// DASHBOARD
+// ============================================================================
+
+// Create info table
+var table info_table = table.new(position.top_right, 3, 8, bgcolor=color.white, border_width=1)
+
+if barstate.islast
+    table.cell(info_table, 0, 0, "Indicator", text_color=color.black, bgcolor=color.gray)
+    table.cell(info_table, 1, 0, "Value", text_color=color.black, bgcolor=color.gray)
+    table.cell(info_table, 2, 0, "Signal", text_color=color.black, bgcolor=color.gray)
+    
+    table.cell(info_table, 0, 1, "SMA Trend", text_color=color.black)
+    table.cell(info_table, 1, 1, uptrend ? "UP" : downtrend ? "DOWN" : "SIDE", 
+               text_color=uptrend ? color.green : downtrend ? color.red : color.orange)
+    table.cell(info_table, 2, 1, uptrend ? "🟢" : downtrend ? "🔴" : "🟡", text_color=color.black)
+    
+    table.cell(info_table, 0, 2, "MACD", text_color=color.black)
+    table.cell(info_table, 1, 2, str.tostring(macd_line, "#.####"), text_color=color.black)
+    table.cell(info_table, 2, 2, macd_bullish ? "🟢" : macd_bearish ? "🔴" : "🟡", text_color=color.black)
+    
+    table.cell(info_table, 0, 3, "RSI", text_color=color.black)
+    table.cell(info_table, 1, 3, str.tostring(rsi, "#.##"), text_color=color.black)
+    table.cell(info_table, 2, 3, rsi > rsi_overbought ? "🔴" : rsi < rsi_oversold ? "🟢" : "🟡", text_color=color.black)
+    
+    table.cell(info_table, 0, 4, "ADX", text_color=color.black)
+    table.cell(info_table, 1, 4, str.tostring(adx_val, "#.##"), text_color=color.black)
+    table.cell(info_table, 2, 4, strong_trend ? "💪" : "📉", text_color=color.black)
+    
+    table.cell(info_table, 0, 5, "Volume", text_color=color.black)
+    table.cell(info_table, 1, 5, str.tostring(volume_ratio, "#.##") + "x", text_color=color.black)
+    table.cell(info_table, 2, 5, volume_confirmed ? "✅" : "❌", text_color=color.black)
+    
+    table.cell(info_table, 0, 6, "Position", text_color=color.black)
+    table.cell(info_table, 1, 6, strategy.position_size > 0 ? "LONG" : strategy.position_size < 0 ? "SHORT" : "FLAT", 
+               text_color=strategy.position_size > 0 ? color.green : strategy.position_size < 0 ? color.red : color.black)
+    table.cell(info_table, 2, 6, strategy.position_size != 0 ? "📍" : "➖", text_color=color.black)
+
+// ============================================================================
+// ALERTS
+// ============================================================================
+
+// Alert conditions
+alertcondition(buy_signal, title="Trend Following Buy", message="CryptoAuto Trend Following: BUY signal generated")
+alertcondition(sell_signal, title="Trend Following Sell", message="CryptoAuto Trend Following: SELL signal generated")
+alertcondition(golden_cross, title="Golden Cross", message="CryptoAuto: Golden Cross detected")
+alertcondition(death_cross, title="Death Cross", message="CryptoAuto: Death Cross detected")

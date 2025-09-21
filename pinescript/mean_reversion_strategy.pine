@@ -1,0 +1,278 @@
+//@version=5
+strategy("CryptoAuto - Mean Reversion Strategy", 
+         shorttitle="CA-MeanRevert", 
+         overlay=true, 
+         initial_capital=10000, 
+         default_qty_type=strategy.percent_of_equity, 
+         default_qty_value=8, 
+         commission_type=strategy.commission.percent, 
+         commission_value=0.1,
+         slippage=2)
+
+// ============================================================================
+// STRATEGY PARAMETERS
+// ============================================================================
+
+// Bollinger Bands
+bb_length = input.int(20, title="Bollinger Bands Length", minval=10, maxval=50, group="Bollinger Bands")
+bb_mult = input.float(2.0, title="Bollinger Bands Multiplier", minval=1.0, maxval=3.0, step=0.1, group="Bollinger Bands")
+
+// RSI Settings
+rsi_length = input.int(14, title="RSI Length", minval=5, maxval=50, group="RSI")
+rsi_oversold = input.int(25, title="RSI Oversold", minval=15, maxval=35, group="RSI")
+rsi_overbought = input.int(75, title="RSI Overbought", minval=65, maxval=85, group="RSI")
+
+// Stochastic Settings
+stoch_k = input.int(14, title="Stochastic %K", minval=5, maxval=50, group="Stochastic")
+stoch_d = input.int(3, title="Stochastic %D", minval=1, maxval=10, group="Stochastic")
+stoch_oversold = input.int(20, title="Stochastic Oversold", minval=10, maxval=30, group="Stochastic")
+stoch_overbought = input.int(80, title="Stochastic Overbought", minval=70, maxval=90, group="Stochastic")
+
+// Williams %R Settings
+williams_length = input.int(14, title="Williams %R Length", minval=5, maxval=50, group="Williams %R")
+williams_oversold = input.int(-80, title="Williams %R Oversold", minval=-90, maxval=-70, group="Williams %R")
+williams_overbought = input.int(-20, title="Williams %R Overbought", minval=-30, maxval=-10, group="Williams %R")
+
+// ADX for Trend Filter
+adx_length = input.int(14, title="ADX Length", minval=5, maxval=50, group="Trend Filter")
+adx_threshold = input.int(25, title="ADX Threshold (for ranging)", minval=15, maxval=40, group="Trend Filter")
+
+// Risk Management
+stop_loss = input.float(4.0, title="Stop Loss %", minval=1.0, maxval=15.0, group="Risk Management")
+take_profit = input.float(8.0, title="Take Profit %", minval=3.0, maxval=20.0, group="Risk Management")
+use_dynamic_tp = input.bool(true, title="Use Dynamic Take Profit", group="Risk Management")
+
+// Entry Filters
+min_confirmations = input.int(2, title="Minimum Confirmations", minval=1, maxval=4, group="Entry Filters")
+use_volume_filter = input.bool(false, title="Use Volume Filter", group="Entry Filters")
+volume_threshold = input.float(1.5, title="Volume Threshold", minval=1.0, maxval=3.0, group="Entry Filters")
+
+// ============================================================================
+// TECHNICAL INDICATORS
+// ============================================================================
+
+// Bollinger Bands
+[bb_middle, bb_upper, bb_lower] = ta.bb(close, bb_length, bb_mult)
+bb_percent = (close - bb_lower) / (bb_upper - bb_lower)
+bb_width = (bb_upper - bb_lower) / bb_middle
+
+// RSI
+rsi = ta.rsi(close, rsi_length)
+
+// Stochastic
+stoch_k_val = ta.stoch(close, high, low, stoch_k)
+stoch_d_val = ta.sma(stoch_k_val, stoch_d)
+
+// Williams %R
+williams_r = ta.wpr(williams_length)
+
+// ADX for trend strength
+[adx_val, di_plus, di_minus] = ta.dmi(adx_length, adx_length)
+
+// Volume
+volume_ma = ta.sma(volume, 20)
+volume_ratio = volume / volume_ma
+
+// Price action
+price_range = high - low
+avg_range = ta.sma(price_range, 20)
+range_ratio = price_range / avg_range
+
+// ============================================================================
+// MARKET CONDITIONS
+// ============================================================================
+
+// Ranging market (low ADX)
+ranging_market = adx_val < adx_threshold
+
+// Bollinger Band squeeze
+bb_squeeze = bb_width < ta.sma(bb_width, 20) * 0.8
+
+// Low volatility
+low_volatility = range_ratio < 1.2
+
+// Ideal mean reversion conditions
+ideal_conditions = ranging_market and (bb_squeeze or low_volatility)
+
+// ============================================================================
+// SIGNAL LOGIC
+// ============================================================================
+
+// Oversold Conditions
+rsi_oversold_signal = rsi <= rsi_oversold
+stoch_oversold_signal = stoch_k_val <= stoch_oversold and stoch_d_val <= stoch_oversold
+williams_oversold_signal = williams_r <= williams_oversold
+bb_oversold_signal = close <= bb_lower or bb_percent <= 0.1
+
+// Overbought Conditions
+rsi_overbought_signal = rsi >= rsi_overbought
+stoch_overbought_signal = stoch_k_val >= stoch_overbought and stoch_d_val >= stoch_overbought
+williams_overbought_signal = williams_r >= williams_overbought
+bb_overbought_signal = close >= bb_upper or bb_percent >= 0.9
+
+// Count confirmations
+oversold_count = (rsi_oversold_signal ? 1 : 0) + 
+                 (stoch_oversold_signal ? 1 : 0) + 
+                 (williams_oversold_signal ? 1 : 0) + 
+                 (bb_oversold_signal ? 1 : 0)
+
+overbought_count = (rsi_overbought_signal ? 1 : 0) + 
+                   (stoch_overbought_signal ? 1 : 0) + 
+                   (williams_overbought_signal ? 1 : 0) + 
+                   (bb_overbought_signal ? 1 : 0)
+
+// Reversal signals
+rsi_reversal_up = rsi > rsi_oversold and rsi[1] <= rsi_oversold
+stoch_reversal_up = stoch_k_val > stoch_oversold and stoch_k_val[1] <= stoch_oversold
+williams_reversal_up = williams_r > williams_oversold and williams_r[1] <= williams_oversold
+
+rsi_reversal_down = rsi < rsi_overbought and rsi[1] >= rsi_overbought
+stoch_reversal_down = stoch_k_val < stoch_overbought and stoch_k_val[1] >= stoch_overbought
+williams_reversal_down = williams_r < williams_overbought and williams_r[1] >= williams_overbought
+
+// Volume confirmation
+volume_confirmed = not use_volume_filter or volume_ratio >= volume_threshold
+
+// ============================================================================
+// BUY/SELL CONDITIONS
+// ============================================================================
+
+// Buy Conditions (Oversold Reversal)
+buy_condition_1 = ideal_conditions and oversold_count >= min_confirmations and volume_confirmed
+buy_condition_2 = ranging_market and rsi_reversal_up and bb_oversold_signal and volume_confirmed
+buy_condition_3 = ranging_market and stoch_reversal_up and williams_oversold_signal and volume_confirmed
+
+buy_signal = buy_condition_1 or buy_condition_2 or buy_condition_3
+
+// Sell Conditions (Overbought Reversal)
+sell_condition_1 = ideal_conditions and overbought_count >= min_confirmations and volume_confirmed
+sell_condition_2 = ranging_market and rsi_reversal_down and bb_overbought_signal and volume_confirmed
+sell_condition_3 = ranging_market and stoch_reversal_down and williams_overbought_signal and volume_confirmed
+
+sell_signal = sell_condition_1 or sell_condition_2 or sell_condition_3
+
+// Exit conditions
+exit_long_condition = close >= bb_middle or rsi >= 60 or not ranging_market
+exit_short_condition = close <= bb_middle or rsi <= 40 or not ranging_market
+
+// ============================================================================
+// DYNAMIC POSITION SIZING & TARGETS
+// ============================================================================
+
+// Calculate position size based on volatility
+volatility = ta.atr(14)
+risk_per_trade = 0.015 // 1.5% risk per trade
+position_size = (strategy.equity * risk_per_trade) / (volatility * stop_loss / 100)
+
+// Dynamic take profit based on distance from mean
+dynamic_tp_long = use_dynamic_tp ? math.min(take_profit, (bb_middle - close) / close * 100 + 2) : take_profit
+dynamic_tp_short = use_dynamic_tp ? math.min(take_profit, (close - bb_middle) / close * 100 + 2) : take_profit
+
+// ============================================================================
+// STRATEGY EXECUTION
+// ============================================================================
+
+// Entry Orders
+if buy_signal and strategy.position_size == 0 and barstate.isconfirmed
+    strategy.entry("Long", strategy.long, qty=position_size, comment="Mean Rev Long")
+
+if sell_signal and strategy.position_size == 0 and barstate.isconfirmed
+    strategy.entry("Short", strategy.short, qty=position_size, comment="Mean Rev Short")
+
+// Exit Orders
+if strategy.position_size > 0 // Long position
+    strategy.exit("Long Exit", "Long", 
+                  stop=close * (1 - stop_loss/100), 
+                  limit=close * (1 + dynamic_tp_long/100))
+    
+    // Quick exit on mean reversion completion
+    if exit_long_condition
+        strategy.close("Long", comment="Mean Revert Complete")
+
+if strategy.position_size < 0 // Short position
+    strategy.exit("Short Exit", "Short", 
+                  stop=close * (1 + stop_loss/100), 
+                  limit=close * (1 - dynamic_tp_short/100))
+    
+    // Quick exit on mean reversion completion
+    if exit_short_condition
+        strategy.close("Short", comment="Mean Revert Complete")
+
+// ============================================================================
+// VISUALIZATION
+// ============================================================================
+
+// Plot Bollinger Bands
+plot(bb_upper, color=color.blue, linewidth=1, title="BB Upper")
+plot(bb_middle, color=color.gray, linewidth=1, title="BB Middle")
+plot(bb_lower, color=color.blue, linewidth=1, title="BB Lower")
+
+// Fill Bollinger Bands
+fill(plot(bb_upper), plot(bb_lower), color=color.new(color.blue, 95), title="BB Fill")
+
+// Plot signals
+plotshape(buy_signal, style=shape.circle, location=location.belowbar, 
+          color=color.green, size=size.small, title="Buy Signal")
+plotshape(sell_signal, style=shape.circle, location=location.abovebar, 
+          color=color.red, size=size.small, title="Sell Signal")
+
+// Background color for market conditions
+bgcolor(ranging_market ? color.new(color.yellow, 95) : na, title="Ranging Market")
+bgcolor(bb_squeeze ? color.new(color.purple, 95) : na, title="BB Squeeze")
+
+// Plot extreme levels
+hline(0, "Zero Line", color=color.gray, linestyle=hline.style_dashed)
+
+// ============================================================================
+// DASHBOARD
+// ============================================================================
+
+var table info_table = table.new(position.top_left, 3, 9, bgcolor=color.white, border_width=1)
+
+if barstate.islast
+    table.cell(info_table, 0, 0, "Indicator", text_color=color.black, bgcolor=color.gray)
+    table.cell(info_table, 1, 0, "Value", text_color=color.black, bgcolor=color.gray)
+    table.cell(info_table, 2, 0, "Signal", text_color=color.black, bgcolor=color.gray)
+    
+    table.cell(info_table, 0, 1, "Market", text_color=color.black)
+    table.cell(info_table, 1, 1, ranging_market ? "RANGING" : "TRENDING", 
+               text_color=ranging_market ? color.orange : color.blue)
+    table.cell(info_table, 2, 1, ranging_market ? "📊" : "📈", text_color=color.black)
+    
+    table.cell(info_table, 0, 2, "RSI", text_color=color.black)
+    table.cell(info_table, 1, 2, str.tostring(rsi, "#.##"), text_color=color.black)
+    table.cell(info_table, 2, 2, rsi <= rsi_oversold ? "🟢" : rsi >= rsi_overbought ? "🔴" : "🟡", text_color=color.black)
+    
+    table.cell(info_table, 0, 3, "Stochastic", text_color=color.black)
+    table.cell(info_table, 1, 3, str.tostring(stoch_k_val, "#.##"), text_color=color.black)
+    table.cell(info_table, 2, 3, stoch_k_val <= stoch_oversold ? "🟢" : stoch_k_val >= stoch_overbought ? "🔴" : "🟡", text_color=color.black)
+    
+    table.cell(info_table, 0, 4, "Williams %R", text_color=color.black)
+    table.cell(info_table, 1, 4, str.tostring(williams_r, "#.##"), text_color=color.black)
+    table.cell(info_table, 2, 4, williams_r <= williams_oversold ? "🟢" : williams_r >= williams_overbought ? "🔴" : "🟡", text_color=color.black)
+    
+    table.cell(info_table, 0, 5, "BB Position", text_color=color.black)
+    table.cell(info_table, 1, 5, str.tostring(bb_percent * 100, "#.##") + "%", text_color=color.black)
+    table.cell(info_table, 2, 5, bb_percent <= 0.1 ? "🟢" : bb_percent >= 0.9 ? "🔴" : "🟡", text_color=color.black)
+    
+    table.cell(info_table, 0, 6, "ADX", text_color=color.black)
+    table.cell(info_table, 1, 6, str.tostring(adx_val, "#.##"), text_color=color.black)
+    table.cell(info_table, 2, 6, adx_val < adx_threshold ? "✅" : "❌", text_color=color.black)
+    
+    table.cell(info_table, 0, 7, "Confirmations", text_color=color.black)
+    table.cell(info_table, 1, 7, "OS:" + str.tostring(oversold_count) + " OB:" + str.tostring(overbought_count), text_color=color.black)
+    table.cell(info_table, 2, 7, oversold_count >= min_confirmations ? "🟢" : overbought_count >= min_confirmations ? "🔴" : "⚪", text_color=color.black)
+    
+    table.cell(info_table, 0, 8, "Position", text_color=color.black)
+    table.cell(info_table, 1, 8, strategy.position_size > 0 ? "LONG" : strategy.position_size < 0 ? "SHORT" : "FLAT", 
+               text_color=strategy.position_size > 0 ? color.green : strategy.position_size < 0 ? color.red : color.black)
+    table.cell(info_table, 2, 8, strategy.position_size != 0 ? "📍" : "➖", text_color=color.black)
+
+// ============================================================================
+// ALERTS
+// ============================================================================
+
+alertcondition(buy_signal, title="Mean Reversion Buy", message="CryptoAuto Mean Reversion: BUY signal - Oversold reversal detected")
+alertcondition(sell_signal, title="Mean Reversion Sell", message="CryptoAuto Mean Reversion: SELL signal - Overbought reversal detected")
+alertcondition(bb_squeeze, title="Bollinger Band Squeeze", message="CryptoAuto: Bollinger Band squeeze detected - Volatility compression")
+alertcondition(ranging_market, title="Ranging Market", message="CryptoAuto: Ranging market conditions detected - Mean reversion favorable")

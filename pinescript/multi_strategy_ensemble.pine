@@ -1,0 +1,403 @@
+//@version=5
+strategy("CryptoAuto - Multi-Strategy Ensemble", 
+         shorttitle="CA-Ensemble", 
+         overlay=true, 
+         initial_capital=10000, 
+         default_qty_type=strategy.percent_of_equity, 
+         default_qty_value=10, 
+         commission_type=strategy.commission.percent, 
+         commission_value=0.1,
+         slippage=2)
+
+// ============================================================================
+// STRATEGY PARAMETERS
+// ============================================================================
+
+// Strategy Weights
+trend_weight = input.float(0.4, title="Trend Following Weight", minval=0.0, maxval=1.0, step=0.1, group="Strategy Weights")
+mean_weight = input.float(0.3, title="Mean Reversion Weight", minval=0.0, maxval=1.0, step=0.1, group="Strategy Weights")
+breakout_weight = input.float(0.3, title="Breakout Weight", minval=0.0, maxval=1.0, step=0.1, group="Strategy Weights")
+
+// Signal Thresholds
+min_signal_strength = input.float(0.6, title="Minimum Signal Strength", minval=0.1, maxval=1.0, step=0.1, group="Signal Control")
+consensus_threshold = input.int(2, title="Minimum Strategy Consensus", minval=1, maxval=3, group="Signal Control")
+use_adaptive_weights = input.bool(true, title="Use Adaptive Weights", group="Signal Control")
+
+// Market Regime Detection
+volatility_threshold = input.float(1.5, title="High Volatility Threshold", minval=1.0, maxval=3.0, step=0.1, group="Market Regime")
+trend_threshold = input.int(25, title="Trend Strength Threshold", minval=15, maxval=40, group="Market Regime")
+
+// Risk Management
+global_stop_loss = input.float(5.0, title="Global Stop Loss %", minval=2.0, maxval=15.0, group="Risk Management")
+global_take_profit = input.float(15.0, title="Global Take Profit %", minval=8.0, maxval=30.0, group="Risk Management")
+max_drawdown_limit = input.float(15.0, title="Max Drawdown Limit %", minval=5.0, maxval=25.0, group="Risk Management")
+
+// ============================================================================
+// COMMON INDICATORS
+// ============================================================================
+
+// Moving Averages
+sma_20 = ta.sma(close, 20)
+sma_50 = ta.sma(close, 50)
+sma_200 = ta.sma(close, 200)
+ema_12 = ta.ema(close, 12)
+ema_26 = ta.ema(close, 26)
+
+// MACD
+[macd_line, macd_signal, macd_hist] = ta.macd(close, 12, 26, 9)
+
+// RSI
+rsi = ta.rsi(close, 14)
+
+// ADX
+[adx, di_plus, di_minus] = ta.dmi(14, 14)
+
+// Bollinger Bands
+[bb_middle, bb_upper, bb_lower] = ta.bb(close, 20, 2.0)
+bb_percent = (close - bb_lower) / (bb_upper - bb_lower)
+
+// Stochastic
+stoch_k = ta.stoch(close, high, low, 14)
+stoch_d = ta.sma(stoch_k, 3)
+
+// Williams %R
+williams_r = ta.wpr(14)
+
+// ATR & Volatility
+atr = ta.atr(14)
+volatility_ratio = atr / ta.sma(atr, 50)
+
+// Volume
+volume_ma = ta.sma(volume, 20)
+volume_ratio = volume / volume_ma
+
+// VWAP
+vwap = ta.vwap(hlc3)
+
+// ============================================================================
+// MARKET REGIME DETECTION
+// ============================================================================
+
+// Trend Market
+strong_uptrend = close > sma_20 and sma_20 > sma_50 and sma_50 > sma_200 and adx > trend_threshold
+strong_downtrend = close < sma_20 and sma_20 < sma_50 and sma_50 < sma_200 and adx > trend_threshold
+trending_market = strong_uptrend or strong_downtrend
+
+// Ranging Market
+ranging_market = adx < trend_threshold and math.abs(close - sma_50) / sma_50 < 0.05
+
+// High Volatility Market
+high_volatility = volatility_ratio > volatility_threshold
+
+// Market Regime
+market_regime = trending_market ? (strong_uptrend ? 1 : -1) : ranging_market ? 0 : 999
+
+// ============================================================================
+// TREND FOLLOWING STRATEGY
+// ============================================================================
+
+trend_signal_strength = 0.0
+trend_direction = 0
+
+// Golden/Death Cross
+golden_cross = ta.crossover(sma_20, sma_50)
+death_cross = ta.crossunder(sma_20, sma_50)
+
+// MACD Signals
+macd_bullish = macd_line > macd_signal and macd_line > 0
+macd_bearish = macd_line < macd_signal and macd_line < 0
+
+// Trend Conditions
+trend_buy = (golden_cross or (close > sma_50 and macd_bullish)) and adx > 20 and rsi > 40 and rsi < 80
+trend_sell = (death_cross or (close < sma_50 and macd_bearish)) and adx > 20 and rsi > 20 and rsi < 60
+
+if trend_buy
+    trend_signal_strength := 0.8
+    trend_direction := 1
+else if trend_sell
+    trend_signal_strength := 0.8
+    trend_direction := -1
+else
+    trend_signal_strength := 0.0
+    trend_direction := 0
+
+// ============================================================================
+// MEAN REVERSION STRATEGY
+// ============================================================================
+
+mean_signal_strength = 0.0
+mean_direction = 0
+
+// Oversold/Overbought Conditions
+rsi_oversold = rsi <= 25
+rsi_overbought = rsi >= 75
+stoch_oversold = stoch_k <= 20 and stoch_d <= 20
+stoch_overbought = stoch_k >= 80 and stoch_d >= 80
+williams_oversold = williams_r <= -80
+williams_overbought = williams_r >= -20
+bb_oversold = bb_percent <= 0.1
+bb_overbought = bb_percent >= 0.9
+
+// Count confirmations
+oversold_count = (rsi_oversold ? 1 : 0) + (stoch_oversold ? 1 : 0) + (williams_oversold ? 1 : 0) + (bb_oversold ? 1 : 0)
+overbought_count = (rsi_overbought ? 1 : 0) + (stoch_overbought ? 1 : 0) + (williams_overbought ? 1 : 0) + (bb_overbought ? 1 : 0)
+
+// Mean Reversion Conditions
+mean_buy = ranging_market and oversold_count >= 2 and volume_ratio > 1.0
+mean_sell = ranging_market and overbought_count >= 2 and volume_ratio > 1.0
+
+if mean_buy
+    mean_signal_strength := 0.7
+    mean_direction := 1
+else if mean_sell
+    mean_signal_strength := 0.7
+    mean_direction := -1
+else
+    mean_signal_strength := 0.0
+    mean_direction := 0
+
+// ============================================================================
+// BREAKOUT STRATEGY
+// ============================================================================
+
+breakout_signal_strength = 0.0
+breakout_direction = 0
+
+// Donchian Channel
+dc_upper = ta.highest(high, 20)
+dc_lower = ta.lowest(low, 20)
+
+// Breakout Detection
+bb_breakout_up = close > bb_upper and close[1] <= bb_upper[1]
+bb_breakout_down = close < bb_lower and close[1] >= bb_lower[1]
+dc_breakout_up = high > dc_upper[1]
+dc_breakout_down = low < dc_lower[1]
+
+// Volume Confirmation
+volume_breakout = volume > volume_ma * 1.5
+
+// Consolidation Check
+bb_width = (bb_upper - bb_lower) / bb_middle
+consolidation = bb_width < ta.sma(bb_width, 20) * 0.8
+
+// Breakout Conditions
+breakout_buy = (bb_breakout_up or dc_breakout_up) and volume_breakout and high_volatility
+breakout_sell = (bb_breakout_down or dc_breakout_down) and volume_breakout and high_volatility
+
+if breakout_buy
+    breakout_signal_strength := 0.9
+    breakout_direction := 1
+else if breakout_sell
+    breakout_signal_strength := 0.9
+    breakout_direction := -1
+else
+    breakout_signal_strength := 0.0
+    breakout_direction := 0
+
+// ============================================================================
+// ADAPTIVE WEIGHT SYSTEM
+// ============================================================================
+
+// Performance-based weight adjustment
+var float trend_performance = 1.0
+var float mean_performance = 1.0
+var float breakout_performance = 1.0
+
+// Adjust weights based on market regime
+adaptive_trend_weight = use_adaptive_weights ? (trending_market ? trend_weight * 1.5 : trend_weight * 0.5) : trend_weight
+adaptive_mean_weight = use_adaptive_weights ? (ranging_market ? mean_weight * 1.5 : mean_weight * 0.5) : mean_weight
+adaptive_breakout_weight = use_adaptive_weights ? (high_volatility ? breakout_weight * 1.5 : breakout_weight * 0.5) : breakout_weight
+
+// Normalize weights
+total_weight = adaptive_trend_weight + adaptive_mean_weight + adaptive_breakout_weight
+norm_trend_weight = adaptive_trend_weight / total_weight
+norm_mean_weight = adaptive_mean_weight / total_weight
+norm_breakout_weight = adaptive_breakout_weight / total_weight
+
+// ============================================================================
+// ENSEMBLE SIGNAL CALCULATION
+// ============================================================================
+
+// Weighted signal strength
+weighted_signal = (trend_signal_strength * trend_direction * norm_trend_weight) + 
+                  (mean_signal_strength * mean_direction * norm_mean_weight) + 
+                  (breakout_signal_strength * breakout_direction * norm_breakout_weight)
+
+// Signal consensus
+buy_signals = (trend_direction > 0 ? 1 : 0) + (mean_direction > 0 ? 1 : 0) + (breakout_direction > 0 ? 1 : 0)
+sell_signals = (trend_direction < 0 ? 1 : 0) + (mean_direction < 0 ? 1 : 0) + (breakout_direction < 0 ? 1 : 0)
+
+consensus_count = math.max(buy_signals, sell_signals)
+
+// Final ensemble signals
+ensemble_buy = weighted_signal > min_signal_strength and buy_signals >= consensus_threshold
+ensemble_sell = weighted_signal < -min_signal_strength and sell_signals >= consensus_threshold
+
+// Signal strength for position sizing
+signal_strength = math.abs(weighted_signal)
+
+// ============================================================================
+// RISK MANAGEMENT
+// ============================================================================
+
+// Position sizing based on signal strength and volatility
+base_position = 0.10 // 10% base position
+volatility_adjustment = 1.0 / math.max(volatility_ratio, 0.5)
+signal_adjustment = signal_strength
+position_size = base_position * volatility_adjustment * signal_adjustment
+max_position = 0.25 // Maximum 25% position
+final_position_size = math.min(position_size, max_position)
+
+// Dynamic stops based on ATR
+atr_multiplier = 2.0
+dynamic_stop_long = close - (atr * atr_multiplier)
+dynamic_stop_short = close + (atr * atr_multiplier)
+
+// ============================================================================
+// STRATEGY EXECUTION
+// ============================================================================
+
+// Track drawdown
+var float peak_equity = strategy.initial_capital
+current_equity = strategy.equity
+if current_equity > peak_equity
+    peak_equity := current_equity
+
+current_drawdown = (peak_equity - current_equity) / peak_equity * 100
+max_dd_reached = current_drawdown > max_drawdown_limit
+
+// Entry conditions
+if ensemble_buy and strategy.position_size == 0 and not max_dd_reached and barstate.isconfirmed
+    strategy.entry("Ensemble Long", strategy.long, qty=final_position_size, comment="Multi-Strategy Long")
+
+if ensemble_sell and strategy.position_size == 0 and not max_dd_reached and barstate.isconfirmed
+    strategy.entry("Ensemble Short", strategy.short, qty=final_position_size, comment="Multi-Strategy Short")
+
+// Exit conditions
+if strategy.position_size > 0 // Long position
+    strategy.exit("Long Exit", "Ensemble Long", 
+                  stop=close * (1 - global_stop_loss/100), 
+                  limit=close * (1 + global_take_profit/100))
+
+if strategy.position_size < 0 // Short position
+    strategy.exit("Short Exit", "Ensemble Short", 
+                  stop=close * (1 + global_stop_loss/100), 
+                  limit=close * (1 - global_take_profit/100))
+
+// Emergency exit on max drawdown
+if max_dd_reached and strategy.position_size != 0
+    strategy.close_all(comment="Max Drawdown Reached")
+
+// ============================================================================
+// VISUALIZATION
+// ============================================================================
+
+// Plot key moving averages
+plot(sma_20, color=color.blue, linewidth=1, title="SMA 20")
+plot(sma_50, color=color.red, linewidth=1, title="SMA 50")
+plot(sma_200, color=color.orange, linewidth=1, title="SMA 200")
+plot(vwap, color=color.purple, linewidth=2, title="VWAP")
+
+// Plot Bollinger Bands
+plot(bb_upper, color=color.gray, linewidth=1, title="BB Upper")
+plot(bb_lower, color=color.gray, linewidth=1, title="BB Lower")
+fill(plot(bb_upper), plot(bb_lower), color=color.new(color.gray, 95), title="BB Fill")
+
+// Plot ensemble signals
+plotshape(ensemble_buy, style=shape.diamond, location=location.belowbar, 
+          color=color.green, size=size.large, title="Ensemble Buy")
+plotshape(ensemble_sell, style=shape.diamond, location=location.abovebar, 
+          color=color.red, size=size.large, title="Ensemble Sell")
+
+// Individual strategy signals (smaller)
+plotshape(trend_direction > 0, style=shape.triangleup, location=location.bottom, 
+          color=color.blue, size=size.tiny, title="Trend Buy")
+plotshape(mean_direction > 0, style=shape.circle, location=location.bottom, 
+          color=color.yellow, size=size.tiny, title="Mean Rev Buy")
+plotshape(breakout_direction > 0, style=shape.square, location=location.bottom, 
+          color=color.orange, size=size.tiny, title="Breakout Buy")
+
+// Background coloring for market regime
+bgcolor(trending_market ? color.new(color.blue, 95) : ranging_market ? color.new(color.yellow, 95) : na, title="Market Regime")
+
+// ============================================================================
+// DASHBOARD
+// ============================================================================
+
+var table dashboard = table.new(position.top_right, 4, 12, bgcolor=color.white, border_width=1)
+
+if barstate.islast
+    // Headers
+    table.cell(dashboard, 0, 0, "Strategy", text_color=color.black, bgcolor=color.gray)
+    table.cell(dashboard, 1, 0, "Signal", text_color=color.black, bgcolor=color.gray)
+    table.cell(dashboard, 2, 0, "Strength", text_color=color.black, bgcolor=color.gray)
+    table.cell(dashboard, 3, 0, "Weight", text_color=color.black, bgcolor=color.gray)
+    
+    // Trend Following
+    table.cell(dashboard, 0, 1, "Trend Follow", text_color=color.black)
+    table.cell(dashboard, 1, 1, trend_direction > 0 ? "BUY" : trend_direction < 0 ? "SELL" : "NEUTRAL", 
+               text_color=trend_direction > 0 ? color.green : trend_direction < 0 ? color.red : color.gray)
+    table.cell(dashboard, 2, 1, str.tostring(trend_signal_strength, "#.##"), text_color=color.black)
+    table.cell(dashboard, 3, 1, str.tostring(norm_trend_weight * 100, "#") + "%", text_color=color.black)
+    
+    // Mean Reversion
+    table.cell(dashboard, 0, 2, "Mean Revert", text_color=color.black)
+    table.cell(dashboard, 1, 2, mean_direction > 0 ? "BUY" : mean_direction < 0 ? "SELL" : "NEUTRAL", 
+               text_color=mean_direction > 0 ? color.green : mean_direction < 0 ? color.red : color.gray)
+    table.cell(dashboard, 2, 2, str.tostring(mean_signal_strength, "#.##"), text_color=color.black)
+    table.cell(dashboard, 3, 2, str.tostring(norm_mean_weight * 100, "#") + "%", text_color=color.black)
+    
+    // Breakout
+    table.cell(dashboard, 0, 3, "Breakout", text_color=color.black)
+    table.cell(dashboard, 1, 3, breakout_direction > 0 ? "BUY" : breakout_direction < 0 ? "SELL" : "NEUTRAL", 
+               text_color=breakout_direction > 0 ? color.green : breakout_direction < 0 ? color.red : color.gray)
+    table.cell(dashboard, 2, 3, str.tostring(breakout_signal_strength, "#.##"), text_color=color.black)
+    table.cell(dashboard, 3, 3, str.tostring(norm_breakout_weight * 100, "#") + "%", text_color=color.black)
+    
+    // Separator
+    table.cell(dashboard, 0, 4, "═══════", text_color=color.gray)
+    table.cell(dashboard, 1, 4, "═══════", text_color=color.gray)
+    table.cell(dashboard, 2, 4, "═══════", text_color=color.gray)
+    table.cell(dashboard, 3, 4, "═══════", text_color=color.gray)
+    
+    // Ensemble
+    table.cell(dashboard, 0, 5, "ENSEMBLE", text_color=color.black, bgcolor=color.yellow)
+    table.cell(dashboard, 1, 5, ensemble_buy ? "BUY" : ensemble_sell ? "SELL" : "HOLD", 
+               text_color=ensemble_buy ? color.green : ensemble_sell ? color.red : color.gray, bgcolor=color.yellow)
+    table.cell(dashboard, 2, 5, str.tostring(signal_strength, "#.##"), text_color=color.black, bgcolor=color.yellow)
+    table.cell(dashboard, 3, 5, str.tostring(consensus_count) + "/" + str.tostring(3), text_color=color.black, bgcolor=color.yellow)
+    
+    // Market Info
+    table.cell(dashboard, 0, 6, "Market Regime", text_color=color.black)
+    regime_text = trending_market ? (strong_uptrend ? "UPTREND" : "DOWNTREND") : ranging_market ? "RANGING" : "UNCLEAR"
+    table.cell(dashboard, 1, 6, regime_text, text_color=color.black)
+    table.cell(dashboard, 2, 6, str.tostring(adx, "#.#"), text_color=color.black)
+    table.cell(dashboard, 3, 6, high_volatility ? "HIGH VOL" : "LOW VOL", text_color=color.black)
+    
+    // Risk Metrics
+    table.cell(dashboard, 0, 7, "Position Size", text_color=color.black)
+    table.cell(dashboard, 1, 7, str.tostring(final_position_size * 100, "#.#") + "%", text_color=color.black)
+    table.cell(dashboard, 2, 7, "Current DD", text_color=color.black)
+    table.cell(dashboard, 3, 7, str.tostring(current_drawdown, "#.#") + "%", 
+               text_color=current_drawdown > 10 ? color.red : color.black)
+    
+    // Current Position
+    table.cell(dashboard, 0, 8, "Position", text_color=color.black)
+    pos_text = strategy.position_size > 0 ? "LONG" : strategy.position_size < 0 ? "SHORT" : "FLAT"
+    pos_color = strategy.position_size > 0 ? color.green : strategy.position_size < 0 ? color.red : color.gray
+    table.cell(dashboard, 1, 8, pos_text, text_color=pos_color)
+    table.cell(dashboard, 2, 8, str.tostring(strategy.position_size), text_color=color.black)
+    table.cell(dashboard, 3, 8, strategy.position_size != 0 ? "ACTIVE" : "INACTIVE", text_color=color.black)
+
+// ============================================================================
+// ALERTS
+// ============================================================================
+
+alertcondition(ensemble_buy, title="Ensemble Buy Signal", 
+               message="CryptoAuto Ensemble: STRONG BUY - Multiple strategies aligned")
+alertcondition(ensemble_sell, title="Ensemble Sell Signal", 
+               message="CryptoAuto Ensemble: STRONG SELL - Multiple strategies aligned")
+alertcondition(max_dd_reached, title="Max Drawdown Alert", 
+               message="CryptoAuto: Maximum drawdown limit reached - Risk management triggered")
+alertcondition(consensus_count >= 3, title="Full Consensus", 
+               message="CryptoAuto: All three strategies in agreement - High confidence signal")
